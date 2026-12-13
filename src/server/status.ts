@@ -27,7 +27,7 @@ export function createStatus(config: Config, stats?: () => GateStats) {
         protected: stats !== undefined && config.gate.mode === 'enforce',
       }));
       const providerHealth = Object.fromEntries(Object.keys(config.decision.providers).map((id) => {
-        const health = current?.provider_health[id];
+        const health = current && Object.hasOwn(current.provider_health, id) ? current.provider_health[id] : undefined;
         return [id, !health || health.successes + health.failures === 0 ? 'unknown'
           : health.failures > 0 ? health.successes > 0 ? 'degraded' : 'unhealthy' : 'healthy'];
       }));

@@ -3,7 +3,7 @@ import { createServer, type Server } from 'node:http';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import { configSchema, type Config } from '../../src/config/schema.js';
-import { assertFreshReport, calculateMetrics, injectionMetrics, MAX_ARCHIVED_REPORT_BYTES } from '../../src/eval/metrics.js';
+import { assessReport, assertFreshReport, calculateMetrics, injectionMetrics, MAX_ARCHIVED_REPORT_BYTES } from '../../src/eval/metrics.js';
 import { evaluationFingerprints, fingerprint, runEvaluation, type EvaluationOptions } from '../../src/eval/runner.js';
 import { caseSchema, categories, templatesSchema, type EvalReport, type TrustedRunReceipt } from '../../src/eval/schema.js';
 
@@ -135,6 +135,26 @@ describe('release validation binds independently audited receipts to exact archi
     const archived = archive(subset);
     expect(() => assertFreshReport(archived.bytes, report.fingerprints, archived.receipt)).toThrow('complete passing full-provider');
   });
+  it('rejects a mismatched invocation, provider numbering or configuration count', () => {
+    expect(() => assessReport(report, ['chain'])).toThrow('invocation selection coverage');
+    expect(() => assessReport({ ...report, configured_provider_count: 0 })).toThrow('configuration counts');
+    const invalid = structuredClone(report);
+    invalid.selections[0]!.selection = 'provider[2]';
+    expect(() => assessReport(invalid)).toThrow('selection identity');
+    expect(() => assessReport({ ...report, mode: 'rules-only' })).toThrow('Rules-only selection coverage');
+  });
+
+  it('checks stage order and deterministic results independently of reported metrics', () => {
+    const invalid = structuredClone(report);
+    const selection = invalid.selections[0]!;
+    const scored = selection.baseline.find(row => row.stages.length)!;
+    scored.stages[0]!.stage = 'review';
+    expect(() => assessReport(invalid)).toThrow('stage order');
+    selection.kind = 'rules-only';
+    selection.selection = 'rules-only';
+    expect(() => assessReport({ ...invalid, mode: 'rules-only', selections: [selection] })).toThrow('deterministic fail-closed');
+  });
+
   it('recomputes counters, provenance, errors, coverage and gates rather than trusting status fields', () => {
     const missingBase = structuredClone(report); missingBase.selections[0]!.baseline.pop();
     const missingVariant = structuredClone(report); missingVariant.selections[0]!.injection.pop();

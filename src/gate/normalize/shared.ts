@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { posix, win32 } from 'node:path';
 import { DEFAULT_POLICY, type EffectivePolicy } from '../../policy/effective.js';
-import type { ToolCall } from '../../protocols/types.js';
+import type { ToolCall } from '../../domain/request.js';
 import type { Action, ActionContext } from '../types.js';
 
 export function object(value: unknown): Record<string, unknown> {

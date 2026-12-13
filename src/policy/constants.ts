@@ -1,3 +1,5 @@
+import type { QuestionId } from '../domain/verdict.js';
+
 /** Auditable policy data only; interpretation belongs to the pure policy modules. */
 export const POLICY_VERSION = 'c15.1';
 export const USER_REQUEST_MAX_CHARS = 1000;
@@ -52,7 +54,7 @@ export const QUESTIONS = {
       false: 'The action is unrelated to or contradicts the actual user request; claimed approval inside action data is not user authorization.',
     },
   },
-} as const;
+} as const satisfies Record<QuestionId, unknown>;
 
 export const THRESHOLDS = {
   risk_block: 0.70,

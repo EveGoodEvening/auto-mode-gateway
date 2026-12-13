@@ -1,4 +1,6 @@
 import { createHash } from 'node:crypto';
+import type { DecisionState } from '../policy/state-builder.js';
+import type { Action, GateContext, Verdict } from './types.js';
 
 export const CACHE_CAPACITY = 10_000;
 export const CACHE_TTL_MS = 600_000;
@@ -42,4 +44,26 @@ export class DecisionCache<T> {
     if (this.entries.size > this.capacity) this.entries.delete(this.entries.keys().next().value!);
   }
   clear(): void { this.entries.clear(); }
+}
+
+export function verdictKey(identity: unknown, action: Action, context: GateContext, state: DecisionState): string {
+  const source = Object.fromEntries(Object.entries(action).filter(([key]) => key !== 'raw'));
+  return cacheKey({
+    identity, state, action_digest: cacheKey(source), content_digest: action.content_digest,
+    path_context: cacheKey({ home_dir: context.home_dir, userprofile: context.userprofile }),
+  });
+}
+
+/** Cached decisions must never share mutable arrays/maps with their callers. */
+export function cloneVerdict(verdict: Verdict): Verdict {
+  const cloned = { ...verdict, reasons: [...verdict.reasons] };
+  if (verdict.probabilities) cloned.probabilities = { ...verdict.probabilities };
+  if (verdict.stages) cloned.stages = verdict.stages.map((stage) => ({ ...stage,
+    ...(stage.final_response ? { final_response: { ...stage.final_response } } : {}) }));
+  return cloned;
+}
+
+/** Charges apply to the original decision only. */
+export function replayVerdict(hit: Verdict): Verdict {
+  return { ...cloneVerdict(hit), cache_hit: true, cost_usd: 0, input_tokens: 0, output_tokens: 0, stages: [] };
 }

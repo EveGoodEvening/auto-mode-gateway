@@ -1,5 +1,5 @@
-import type { Action, ActionContext } from '../gate/types.js';
-import { extractLatestUserText } from '../protocols/request-context.js';
+import type { Action, ActionContext } from '../domain/action.js';
+import { extractLatestUserText } from '../domain/request.js';
 import { DEFAULT_POLICY, type EffectivePolicy } from './effective.js';
 import { redact } from './redact.js';
 

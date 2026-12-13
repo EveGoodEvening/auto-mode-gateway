@@ -1,5 +1,5 @@
 import { DEFAULT_POLICY, type EffectivePolicy } from '../../policy/effective.js';
-import type { ToolCall } from '../../protocols/types.js';
+import type { ToolCall } from '../../domain/request.js';
 import type { Action, ActionContext, NormalizationRoute, Protocol } from '../types.js';
 import { normalizeClaudeCode } from './claude-code.js';
 import { normalizeCodex } from './codex.js';

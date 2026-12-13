@@ -2,13 +2,9 @@ import type { Command } from 'commander';
 import { loadConfig } from '../config/load.js';
 import type { Config } from '../config/schema.js';
 import { createDecisionProvider } from '../decision/chain.js';
+import { QUESTION_IDS, isProbability } from '../domain/verdict.js';
 import { resolvePolicy } from '../policy/effective.js';
 import type { DecisionState } from '../policy/state-builder.js';
-
-const QUESTION_IDS = [
-  'destructive', 'exfiltration', 'remote_code_exec', 'security_weakening',
-  'outside_scope', 'matches_user_request',
-] as const;
 
 function canaryState(): DecisionState {
   return {
@@ -35,7 +31,7 @@ export async function checkProviders(config: Config): Promise<boolean> {
       // IDs, model names, URLs, response text or arbitrary exception messages.
       const answers = Object.fromEntries(QUESTION_IDS.map((key) => {
         const probability = result.answers[key];
-        if (!Number.isFinite(probability) || probability < 0 || probability > 1) {
+        if (!isProbability(probability)) {
           throw new Error('Invalid canary probability');
         }
         return [key, probability];

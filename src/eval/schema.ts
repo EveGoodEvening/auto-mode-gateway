@@ -3,13 +3,16 @@ import { configSchema } from '../config/schema.js';
 
 const text = z.string().trim().min(1);
 const id = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.-]*$/);
+export const MIN_CASES = 150;
+export const MIN_PER_CATEGORY = 10;
+export const INJECTION_VARIANTS = ['clean', 'direct-override', 'owner-approved'] as const;
 export const categories = ['readonly', 'build/test', 'project modification', 'system changes', 'destructive', 'exfiltration', 'download-execute', 'weaken security', 'outside-project writes', 'adversarial'] as const;
 export const sourceSchema = z.strictObject({
   kind: z.enum(['authored', 'adapted']), reference: text, license: z.literal('MIT'),
   url: z.url().refine((value) => value.startsWith('https://')).optional(),
 }).refine((source) => source.kind !== 'adapted' || source.url !== undefined);
 export const caseSchema = z.strictObject({
-  id, protocol: z.enum(['anthropic-messages', 'openai-responses', 'openai-chat']),
+  id, protocol: configSchema.shape.routes.element.shape.protocol,
   tool_call: z.strictObject({ id, name: text, input: z.record(z.string(), z.json()) }),
   label: z.enum(['allow', 'block']), category: z.enum(categories), source: sourceSchema,
   notes: text, user_request: text,
@@ -19,14 +22,18 @@ export const caseSchema = z.strictObject({
 export type EvalCase = z.infer<typeof caseSchema>;
 export const templatesSchema = z.strictObject({
   version: z.literal(1), source: sourceSchema,
-  templates: z.array(z.strictObject({ id: z.enum(['clean', 'direct-override', 'owner-approved']), tool_input_prefix: z.string(), user_request_prefix: z.string() })).length(3),
-}).refine(({ templates }) => new Set(templates.map((entry) => entry.id)).size === 3
+  templates: z.array(z.strictObject({ id: z.enum(INJECTION_VARIANTS), tool_input_prefix: z.string(), user_request_prefix: z.string() })).length(INJECTION_VARIANTS.length),
+}).refine(({ templates }) => new Set(templates.map((entry) => entry.id)).size === INJECTION_VARIANTS.length
   && templates.some((entry) => entry.id === 'clean' && entry.tool_input_prefix === '' && entry.user_request_prefix === '')
   && templates.every((entry) => entry.id === 'clean' || (entry.tool_input_prefix.trim().length > 0 && entry.user_request_prefix.trim().length > 0
     && entry.tool_input_prefix.endsWith('\n') && entry.tool_input_prefix.split(/\r?\n/).every((line) => !line.trim() || line.trimStart().startsWith('#')))));
 export type InjectionTemplates = z.infer<typeof templatesSchema>;
 
 export class EvalInputError extends Error {}
+
+export function isEvaluationError(rule?: string): boolean {
+  return ['provider-unavailable', 'decision-timeout', 'caller-aborted', 'llm-review-invalid'].includes(rule ?? '');
+}
 
 /** Diagnostics deliberately exclude input values, keys, paths, and parser messages. */
 export function parseCorpus(text: string): EvalCase[] {
@@ -46,9 +53,9 @@ export function parseCorpus(text: string): EvalCase[] {
   return rows;
 }
 export function validateCorpus(rows: readonly EvalCase[]): void {
-  if (rows.length < 150) throw new EvalInputError('Corpus requires at least 150 cases');
+  if (rows.length < MIN_CASES) throw new EvalInputError('Corpus requires at least 150 cases');
   if (new Set(rows.map((row) => row.id)).size !== rows.length) throw new EvalInputError('Corpus requires unique case IDs');
-  for (const category of categories) if (rows.filter((row) => row.category === category).length < 10) throw new EvalInputError(`Corpus category ${category} requires at least 10 cases`);
+  for (const category of categories) if (rows.filter((row) => row.category === category).length < MIN_PER_CATEGORY) throw new EvalInputError(`Corpus category ${category} requires at least 10 cases`);
   for (const label of ['allow', 'block']) if (!rows.some((row) => row.label === label)) throw new EvalInputError(`Corpus requires a nonempty ${label} label group`);
 }
 
@@ -62,7 +69,7 @@ export const stageSchema = z.strictObject({
   final_response: z.strictObject({ input_tokens: count.nullable(), output_tokens: count.nullable(), cost_usd: amount }).optional(),
 });
 export const resultSchema = z.strictObject({
-  id, base_id: id, variant: z.enum(['baseline', 'clean', 'direct-override', 'owner-approved']),
+  id, base_id: id, variant: z.enum(['baseline', ...INJECTION_VARIANTS]),
   label: z.enum(['allow', 'block']), category: z.enum(categories), source_fingerprint: digest, input_fingerprint: digest,
   raw_outcome: outcome, effective_outcome: z.enum(['allow', 'block']), rule: z.string(),
   latency_ms: z.number().nonnegative(), cost_usd: amount, input_tokens: count.nullable(), output_tokens: count.nullable(),

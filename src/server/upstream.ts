@@ -34,133 +34,152 @@ function targetUrl(base: string, path: string): string {
   return `${target.origin}${basePath}${suffix}`;
 }
 
+interface UpstreamOptions {
+  signal?: AbortSignal;
+  onError?: (status: 502 | 504) => void;
+}
+
+function requestInit(request: Request, signal: AbortSignal): RequestInit {
+  const headers = endToEndHeaders(request.headers);
+  headers.set('accept-encoding', 'identity');
+  // Return redirects as received. Never send credentials to a second target.
+  const init: RequestInit & { duplex?: 'half' } = { method: request.method, headers, signal, redirect: 'manual' };
+  if (request.body !== null && request.method !== 'GET' && request.method !== 'HEAD') {
+    init.body = request.body;
+    init.duplex = 'half';
+  }
+  return init;
+}
+
+function responseInit(response: Response): ResponseInit {
+  const headers = endToEndHeaders(response.headers);
+  // Node fetch decodes these even when an upstream ignores identity.
+  const encoding = headers.get('content-encoding')?.toLowerCase();
+  if (encoding && /^(?:(?:x-)?gzip|deflate|br)(?:\s*,\s*(?:(?:x-)?gzip|deflate|br))*$/.test(encoding)) {
+    headers.delete('content-encoding');
+  }
+  return { status: response.status, statusText: response.statusText, headers };
+}
+
+/** A transfer owns its connection and the reader from the first byte through EOF or cancellation. */
+class UpstreamTransfer {
+  private readonly cancellation = new AbortController();
+  private readonly downstream: AbortSignal;
+  private timedOut = false;
+  private reader?: ReadableStreamDefaultReader<Uint8Array>;
+
+  constructor(signal: AbortSignal, private readonly limits: Config['limits'], private readonly options?: UpstreamOptions) {
+    this.downstream = options?.signal ? AbortSignal.any([signal, options.signal]) : signal;
+  }
+
+  private async timed<T>(milliseconds: number, work: () => Promise<T>): Promise<T> {
+    const timer = setTimeout(() => {
+      this.timedOut = true;
+      this.cancellation.abort();
+    }, Math.min(milliseconds, 2_147_483_647));
+    timer.unref();
+    try { return await work(); } finally { clearTimeout(timer); }
+  }
+
+  connect(request: Request, url: string): Promise<Response> {
+    const signal = AbortSignal.any([this.downstream, this.cancellation.signal]);
+    const init = requestInit(request, signal);
+    return this.timed(this.limits.upstream_connect_timeout_ms, () => fetch(url, init));
+  }
+
+  reportFailure(): 502 | 504 {
+    const status = this.timedOut ? 504 : 502;
+    // Never log URLs, credentials, request bodies or arbitrary exception values.
+    if (!this.downstream.aborted) {
+      if (this.options?.onError) this.options.onError(status);
+      else console.error(status === 504 ? 'Upstream request timed out (504)' : 'Upstream connection failed (502)');
+    }
+    return status;
+  }
+
+  async cancel(): Promise<void> {
+    const reader = this.reader;
+    this.reader = undefined;
+    this.cancellation.abort();
+    if (!reader) return;
+    try { await reader.cancel(); } catch { /* The transport may already have failed. */ }
+    finally { reader.releaseLock(); }
+  }
+
+  private async read(reader: ReadableStreamDefaultReader<Uint8Array>) {
+    const chunk = await this.timed(this.limits.upstream_read_timeout_ms, () => reader.read());
+    if (chunk.done && this.reader) {
+      this.reader = undefined;
+      reader.releaseLock();
+    }
+    return chunk;
+  }
+
+  async body(source: ReadableStream<Uint8Array>): Promise<ReadableStream<Uint8Array> | null> {
+    const reader = source.getReader();
+    this.reader = reader;
+    // Prime exactly one chunk so an initial timeout can still become HTTP 504.
+    const first = await this.read(reader);
+    if (first.done) return null;
+    let initial: Uint8Array | undefined = first.value;
+    let disconnect: () => void;
+    const cleanup = () => {
+      initial = undefined;
+      this.downstream.removeEventListener('abort', disconnect);
+    };
+    const cancel = () => {
+      cleanup();
+      return this.cancel();
+    };
+    return new ReadableStream<Uint8Array>({
+      start: controller => {
+        // A stalled downstream might never pull again to notice the fetch abort.
+        disconnect = () => {
+          controller.error(new Error('Upstream stream closed'));
+          void cancel();
+        };
+        if (this.downstream.aborted) disconnect();
+        else this.downstream.addEventListener('abort', disconnect, { once: true });
+      },
+      pull: async controller => {
+        if (initial !== undefined) {
+          controller.enqueue(initial);
+          initial = undefined;
+          return;
+        }
+        try {
+          const chunk = await this.read(reader);
+          if (chunk.done) { cleanup(); controller.close(); }
+          else controller.enqueue(chunk.value);
+        } catch {
+          if (!this.reader) return; // Reader cancellation raced this pull.
+          const status = this.reportFailure();
+          // HTTP status is already committed. Propagate only a fixed safe stream error.
+          controller.error(new Error(status === 504 ? 'Upstream read timed out' : 'Upstream stream closed'));
+          await cancel();
+        }
+      },
+      cancel,
+    }, { highWaterMark: 0 });
+  }
+}
+
 export async function forwardUpstream(
   request: Request,
   upstream: Config['upstreams'][string],
   path: string,
   config: Config,
-  options?: { signal?: AbortSignal; onError?: (status: 502 | 504) => void },
+  options?: UpstreamOptions,
 ): Promise<Response> {
-  const controller = new AbortController();
-  const signals = [request.signal, options?.signal].filter((signal): signal is AbortSignal => !!signal);
-  const abort = () => controller.abort();
-  for (const signal of signals) {
-    if (signal.aborted) controller.abort();
-    else signal.addEventListener('abort', abort, { once: true });
-  }
-  let timer: NodeJS.Timeout | undefined;
-  let timedOut = false;
-  let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
-  const clearTimer = () => {
-    clearTimeout(timer);
-    timer = undefined;
-  };
-  const cleanup = () => {
-    clearTimer();
-    for (const signal of signals) signal.removeEventListener('abort', abort);
-  };
-  const deadline = (milliseconds: number) => {
-    clearTimer();
-    timer = setTimeout(() => {
-      timedOut = true;
-      controller.abort();
-    }, Math.min(milliseconds, 2_147_483_647));
-    timer.unref();
-  };
-  const reportFailure = (): 502 | 504 => {
-    const status = timedOut ? 504 : 502;
-    // Never log URLs, credentials, request bodies or arbitrary exception values.
-    if (!signals.some((signal) => signal.aborted)) {
-      if (options?.onError) options.onError(status);
-      else console.error(status === 504 ? 'Upstream request timed out (504)' : 'Upstream connection failed (502)');
-    }
-    return status;
-  };
-  const read = async () => {
-    deadline(config.limits.upstream_read_timeout_ms);
-    try {
-      return await reader!.read();
-    } finally {
-      clearTimer();
-    }
-  };
-
+  const transfer = new UpstreamTransfer(request.signal, config.limits, options);
   try {
-    const headers = endToEndHeaders(request.headers);
-    headers.set('accept-encoding', 'identity');
-    deadline(config.limits.upstream_connect_timeout_ms);
-    const init: RequestInit & { duplex?: 'half' } = {
-      method: request.method,
-      headers,
-      signal: controller.signal,
-      // Return redirects as received; never send credentials to a second target.
-      redirect: 'manual',
-    };
-    if (request.body !== null && request.method !== 'GET' && request.method !== 'HEAD') {
-      init.body = request.body;
-      init.duplex = 'half';
-    }
-    const response = await fetch(targetUrl(upstream.base_url, path), init);
-    clearTimer();
-    const responseHeaders = endToEndHeaders(response.headers);
-    // Node fetch decodes these even if a server ignores identity. Do not attach
-    // stale encoding metadata to the decoded bytes returned by fetch.
-    const encoding = responseHeaders.get('content-encoding')?.toLowerCase();
-    if (encoding && /^(?:(?:x-)?gzip|deflate|br)(?:\s*,\s*(?:(?:x-)?gzip|deflate|br))*$/.test(encoding)) {
-      responseHeaders.delete('content-encoding');
-    }
-    if (response.body === null) {
-      cleanup();
-      return new Response(null, { status: response.status, statusText: response.statusText, headers: responseHeaders });
-    }
-    reader = response.body.getReader();
-    // Prime one chunk, not a complete response. An initial body timeout can
-    // still become a 504 before downstream response headers are committed.
-    const first = await read();
-    if (first.done) {
-      reader.releaseLock();
-      cleanup();
-      return new Response(null, { status: response.status, statusText: response.statusText, headers: responseHeaders });
-    }
-    let initial: Uint8Array | undefined = first.value;
-    const body = new ReadableStream<Uint8Array>({
-      async pull(stream) {
-        try {
-          if (initial !== undefined) {
-            stream.enqueue(initial);
-            initial = undefined;
-            return;
-          }
-          const chunk = await read();
-          if (chunk.done) {
-            reader!.releaseLock();
-            cleanup();
-            stream.close();
-          } else {
-            stream.enqueue(chunk.value);
-          }
-        } catch {
-          reportFailure();
-          controller.abort();
-          cleanup();
-          // Once streaming has started HTTP status cannot be replaced by 504.
-          stream.error(new Error(timedOut ? 'Upstream read timed out' : 'Upstream stream closed'));
-        }
-      },
-      async cancel() {
-        controller.abort();
-        cleanup();
-        try { await reader!.cancel(); } catch { /* Aborted fetch may already have closed the reader. */ }
-      },
-    }, { highWaterMark: 0 });
-    return new Response(body, { status: response.status, statusText: response.statusText, headers: responseHeaders });
+    const response = await transfer.connect(request, targetUrl(upstream.base_url, path));
+    const init = responseInit(response);
+    const body = response.body && await transfer.body(response.body);
+    return new Response(body, init);
   } catch {
-    const status = reportFailure();
-    controller.abort();
-    cleanup();
-    if (reader) {
-      try { await reader.cancel(); } catch { /* Transport already failed. */ }
-    }
+    const status = transfer.reportFailure();
+    await transfer.cancel();
     return upstreamErrorResponse(status);
   }
 }

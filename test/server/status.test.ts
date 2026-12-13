@@ -76,6 +76,17 @@ describe('management status', () => {
     expect(untouched.counters).toEqual({ allow: 0, block: 0, uncertain: 0 });
   });
 
+  it('reports an unused provider named toString as unknown', async () => {
+    const config = fixture();
+    config.decision.providers = { ...config.decision.providers, toString: config.decision.providers.trusted! };
+    const stats: GateStats = {
+      decisions: 0, allow: 0, block: 0, uncertain: 0, cache_hits: 0, provider_failures: 0, provider_health: {},
+    };
+    const status = createStatus(configSchema.parse(config), () => stats);
+    const response = await status.response(new Headers(), '127.0.0.1').json();
+    expect(response).toMatchObject({ provider_health: { trusted: 'unknown', toString: 'unknown' } });
+  });
+
   it('advertises all installed enforce protocols but never shadow as protected', async () => {
     const config = fixture();
     config.routes.push({ ...config.routes[0]!, prefix: '/cx', protocol: 'openai-responses' });

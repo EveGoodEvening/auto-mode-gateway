@@ -14,6 +14,7 @@ export default defineConfig({
   async onSuccess() {
     await mkdir('dist/eval/assets', { recursive: true });
     await Promise.all([
+      copyFile('src/approval/page.html', 'dist/cli/page.html'),
       copyFile('eval/cases.jsonl', 'dist/eval/assets/cases.jsonl'),
       copyFile('eval/injection-templates.json', 'dist/eval/assets/injection-templates.json'),
     ]);

@@ -50,22 +50,26 @@ async function waitForRetry(ms: number, deadline: number, signal?: AbortSignal):
   }, deadline, signal);
 }
 
-async function readJson(response: Response): Promise<unknown> {
+export async function readDecisionJson(response: Response, signal: AbortSignal): Promise<unknown> {
   if (!response.body) throw new DecisionError('invalid_response');
   const reader = response.body.getReader();
+  const onAbort = () => { void reader.cancel().catch(() => undefined); };
+  signal.addEventListener('abort', onAbort, { once: true });
+  if (signal.aborted) onAbort();
   const chunks: Uint8Array[] = [];
-  let size = 0;
+  let bytes = 0;
   try {
     for (;;) {
-      const { value, done } = await reader.read();
-      if (done) break;
-      size += value.byteLength;
-      if (size > MAX_RESPONSE_BYTES) throw new DecisionError('invalid_response');
-      chunks.push(value);
+      const item = await reader.read();
+      if (item.done) break;
+      bytes += item.value.byteLength;
+      if (bytes > MAX_RESPONSE_BYTES) throw new DecisionError('invalid_response');
+      chunks.push(item.value);
     }
-    try { return JSON.parse(Buffer.concat(chunks, size).toString('utf8')) as unknown; }
+    try { return JSON.parse(Buffer.concat(chunks, bytes).toString('utf8')) as unknown; }
     catch { throw new DecisionError('invalid_response'); }
   } finally {
+    signal.removeEventListener('abort', onAbort);
     await reader.cancel().catch(() => undefined);
     reader.releaseLock();
   }
@@ -87,7 +91,7 @@ export async function postDecisionJson(url: string, headers: Headers, body: stri
           if (retry) return { retry: true as const, delay };
           throw new DecisionError('http');
         }
-        return { retry: false as const, value: await readJson(response) };
+        return { retry: false as const, value: await readDecisionJson(response, signal) };
       }, Math.min(deadline, Date.now() + timeoutMs), options.signal);
       if (!result.retry) return result.value;
       if (attempt === 1) throw new DecisionError('http');

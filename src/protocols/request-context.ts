@@ -1,28 +1,15 @@
-import type { RequestContext, RequestProtocol } from './types.js';
+import { record } from '../domain/record.js';
+import { extractLatestUserText, type RequestContext, type RequestProtocol } from '../domain/request.js';
 
-function record(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
-}
-
-/** Stop at the latest user message even when it has no user-authored text. */
-export function extractLatestUserText(messages: readonly unknown[], textTypes: readonly string[] = ['text', 'input_text']): string {
-  for (let index = messages.length - 1; index >= 0; index -= 1) {
-    const message = messages[index];
-    if (!record(message) || message.role !== 'user'
-      || (message.type !== undefined && message.type !== 'message')) continue;
-    if (typeof message.content === 'string') return message.content;
-    if (!Array.isArray(message.content)) return '';
-    return message.content.flatMap((block: unknown) => {
-      if (!record(block) || typeof block.type !== 'string' || !textTypes.includes(block.type)
-        || typeof block.text !== 'string') return [];
-      return [block.text];
-    }).join('\n');
-  }
-  return '';
-}
+export { extractLatestUserText } from '../domain/request.js';
 
 /** Pure metadata projection of original request bytes, shared by protocol adapters. */
 export function extractRequestContext(protocol: RequestProtocol, body: Uint8Array): RequestContext | undefined {
+  return inspectRequest(protocol, body)?.context;
+}
+
+/** Parse once for routing, classifier detection and projection. Never forward the parsed view. */
+export function inspectRequest(protocol: RequestProtocol, body: Uint8Array) {
   let value: unknown;
   try { value = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(body)); } catch { return undefined; }
   if (!record(value)) return undefined;
@@ -50,5 +37,5 @@ export function extractRequestContext(protocol: RequestProtocol, body: Uint8Arra
       }
     }
   }
-  return context;
+  return { value, context };
 }

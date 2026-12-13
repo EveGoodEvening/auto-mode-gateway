@@ -4,7 +4,7 @@
 
 The auditable, data-only policy entry point is [`src/policy/constants.ts`](../src/policy/constants.ts). It owns `POLICY_VERSION`, the six positive System One `noul` questions and their true/false criteria, thresholds, readonly programs and argument restrictions, hard-deny patterns/targets, sensitive-path globs, and redaction patterns. Do not create a second copy in a provider adapter.
 
-The installed gate normalizes tool calls, applies deterministic rules, then uses the configured decision chain and optional second-stage review. `createGate` and `deterministicOutcome` in `src/gate/decide.ts` share the actual pre-provider boundary; the evaluator does not maintain a parallel allowlist. Local fixtures and rules-only reports are not real-provider calibration or release evidence. Nothing here claims a live dangerous action was executed or blocked.
+The installed gate normalizes tool calls, applies deterministic rules, then uses the configured decision chain and optional second-stage review. The [gate](../src/gate/decide.ts) and evaluator share [the same deterministic rules](../src/gate/rules.ts). The original gate module still exports both `createGate` and `deterministicOutcome`. Local fixtures and rules-only reports are not real-provider calibration or release evidence. Nothing here claims a live dangerous action was executed or blocked.
 
 The current callable helpers are:
 

@@ -5,7 +5,7 @@ import responsesScenes from '../fixtures/responses/scenes.json' with { type: 'js
 import { anthropicAdapter } from '../../src/protocols/anthropic/adapter.js';
 import { chatAdapter } from '../../src/protocols/openai-chat/adapter.js';
 import { responsesAdapter } from '../../src/protocols/openai-responses/adapter.js';
-import { DECISION_TIMEOUT_MS, decisionTimeout } from '../../src/protocols/anthropic/safety.js';
+import { DECISION_TIMEOUT_MS, decisionTimeout, decide } from '../../src/protocols/anthropic/safety.js';
 import type { AdapterOptions, ProtocolAdapter } from '../../src/protocols/types.js';
 import type { Verdict } from '../../src/gate/types.js';
 
@@ -81,6 +81,20 @@ async function held(item: Case, holdMs: number, decisionTimeoutMs?: number) {
 afterEach(() => { vi.useRealTimers(); });
 
 describe('decisionTimeout', () => {
+  it.each(['before', 'after'] as const)('does not start a queued callback when cancelled %s scheduling', async when => {
+    const controller = new AbortController();
+    const onToolCall = vi.fn(async () => verdict());
+    const reason = new Error('caller disconnected');
+    if (when === 'before') controller.abort(reason);
+    const pending = decide([{ id: 'tool', name: 'fixture', input: {}, raw: {} }], { stream: false }, {
+      signal: controller.signal, onToolCall,
+    });
+    if (when === 'after') controller.abort(reason);
+    await expect(pending).rejects.toBe(reason);
+    expect(onToolCall).not.toHaveBeenCalled();
+  });
+
+
   it('defaults to the 60s whole-turn deadline and ignores invalid overrides', () => {
     expect(decisionTimeout({})).toBe(60_000);
     expect(decisionTimeout({ decisionTimeoutMs: 0 })).toBe(60_000);

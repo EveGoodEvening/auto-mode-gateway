@@ -201,6 +201,18 @@ describe('Responses execution approval boundary', () => {
     const output = parsed(await collect(eventsFor(input), config));
     expect(terminalOutput(output).map(item => item.id)).toEqual(['msg_amp_0', 'msg_amp_1']);
   });
+  it('cancels the queued decision when the same input chunk already contains a contradictory terminal', async () => {
+    const config = options();
+    const output = [scenes.exec, { ...scenes.patch, call_id: scenes.exec.call_id }];
+    const text = wire([
+      ...output.map((item, output_index) => ({ type: 'response.output_item.done', output_index, item })),
+      { type: 'response.completed', response: { status: 'completed', output } },
+    ]);
+    const result = transformResponsesStream(source(text, encoder.encode(text).length), context, config);
+    await expect(new Response(result).text()).rejects.toThrow('Duplicate tool ID');
+    expect(config.onToolCall).toHaveBeenCalledOnce();
+  });
+
   it('rejects late duplicate call IDs after mixed decisions without any execution release', async () => {
     const config = { ...options(), onToolCall: vi.fn(async (call: { name: string }) => verdict(call.name === 'exec_command' ? 'allow' : 'block')) };
     const result = await captureFailure(eventsFor([scenes.exec, { ...scenes.patch, call_id: scenes.exec.call_id }]), config);

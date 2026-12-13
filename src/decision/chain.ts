@@ -33,8 +33,8 @@ export async function decideChain(providers: readonly DecisionProvider[], state:
   throw new DecisionError('exhausted');
 }
 
-export function createDecisionChain(decision: Config['decision'], timeoutMs: number): DecisionProvider {
-  const providers = decision.chain.map((id): DecisionProvider => {
+export function configuredProviders(decision: Config['decision'], timeoutMs: number): DecisionProvider[] {
+  return decision.chain.map((id): DecisionProvider => {
     let provider: DecisionProvider | undefined;
     return {
       id,
@@ -48,6 +48,10 @@ export function createDecisionChain(decision: Config['decision'], timeoutMs: num
       },
     };
   });
+}
+
+export function createDecisionChain(decision: Config['decision'], timeoutMs: number): DecisionProvider {
+  const providers = configuredProviders(decision, timeoutMs);
   return {
     id: decision.chain.join(' -> '),
     decide: (state, questions, options) => decideChain(providers, state, questions, options),

@@ -1,4 +1,5 @@
-import type { ProtocolAdapter, RequestContext } from '../types.js';
+import { createAdapter } from '../adapter.js';
+import type { RequestContext } from '../types.js';
 import { extractRequestContext } from '../request-context.js';
 import { transformAnthropicStream } from './stream.js';
 import { transformAnthropicNonstream } from './nonstream.js';
@@ -7,7 +8,8 @@ export { createClaudeDeliveryState } from './delivery.js';
 
 /** Keep extracted source context unchanged even when upstream fields are stripped. */
 export function prepareAnthropicRequest(body: Uint8Array<ArrayBuffer>, headers: Headers, context: RequestContext,
-  upstream: { forward_safeguards: boolean; strip_beta?: boolean }, mode: 'enforce' | 'shadow'):
+  upstream: { forward_safeguards: boolean; strip_beta?: boolean }, mode: 'enforce' | 'shadow',
+  parsed: Record<string, unknown> | undefined = undefined):
   { body: Uint8Array<ArrayBuffer>; headers: Headers } {
   if (mode === 'shadow') return { body, headers };
   const preparedHeaders = new Headers(headers);
@@ -17,7 +19,7 @@ export function prepareAnthropicRequest(body: Uint8Array<ArrayBuffer>, headers: 
     else preparedHeaders.delete('anthropic-beta');
   }
   if (context.safeguards === undefined || upstream.forward_safeguards) return { body, headers: preparedHeaders };
-  const value = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(body)) as Record<string, unknown>;
+  const value = parsed ? { ...parsed } : JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(body)) as Record<string, unknown>;
   delete value.safeguards;
   const prepared = new TextEncoder().encode(JSON.stringify(value));
   preparedHeaders.delete('content-length');
@@ -29,20 +31,9 @@ export function extractAnthropicRequest(body: Uint8Array): RequestContext | unde
 }
 
 /** Anthropic execution delivery is gated independently for each complete tool call. */
-export const anthropicAdapter: ProtocolAdapter = {
+export const anthropicAdapter = createAdapter({
   extractRequest: extractAnthropicRequest,
-  async transformResponse(response, context, options) {
-    if (!response.body) return response;
-    if (response.headers.get('content-type')?.split(';', 1)[0]?.trim().toLowerCase() === 'text/event-stream') {
-      const body = transformAnthropicStream(response.body, context, options);
-      const headers = new Headers(response.headers);
-      if (options.mode !== 'shadow') headers.delete('content-length');
-      return new Response(body, { status: response.status, statusText: response.statusText, headers });
-    }
-    if (response.headers.get('content-type')?.split(';', 1)[0]?.trim().toLowerCase() !== 'application/json') {
-      void response.body.cancel().catch(() => undefined);
-      throw new AnthropicResponseError('Unsupported Anthropic response media type');
-    }
-    return transformAnthropicNonstream(response, context, options);
-  },
-};
+  stream: transformAnthropicStream,
+  nonstream: transformAnthropicNonstream,
+  unsupportedMedia: () => new AnthropicResponseError('Unsupported Anthropic response media type'),
+});

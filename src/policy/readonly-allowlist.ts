@@ -1,6 +1,6 @@
 import { quote } from 'shell-quote';
 
-import type { Action, ActionContext } from '../gate/types.js';
+import type { Action, ActionContext } from '../domain/action.js';
 import { READONLY_PROGRAMS } from './constants.js';
 import { DEFAULT_POLICY, type EffectivePolicy } from './effective.js';
 import { sensitivePaths } from './sensitive-paths.js';

@@ -1,4 +1,4 @@
-import { createHash, timingSafeEqual } from 'node:crypto';
+import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import type { Config } from '../config/schema.js';
 
 function credentials(headers: Headers): string[] {
@@ -8,6 +8,18 @@ function credentials(headers: Headers): string[] {
   const apiKey = headers.get('x-api-key');
   if (apiKey) values.push(apiKey);
   return values;
+}
+
+/** Correlate Claude delivery within this gateway without retaining raw credentials in session keys. */
+export function createClientIdentity(auth: Config['auth']) {
+  const identityKey = randomBytes(32);
+  return (headers: Headers): string | undefined => {
+    const supplied = credentials(headers);
+    const credential = auth.mode === 'vault'
+      ? auth.client_tokens.find(token => supplied.includes(token))
+      : supplied.sort().join('\0');
+    return credential ? createHmac('sha256', identityKey).update(credential).digest('hex') : undefined;
+  };
 }
 
 /** Fixed-size digests avoid length-dependent timingSafeEqual rejection. */

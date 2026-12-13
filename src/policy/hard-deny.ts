@@ -1,7 +1,7 @@
 import { posix } from 'node:path';
 import { quote } from 'shell-quote';
 
-import type { Action, ActionContext } from '../gate/types.js';
+import type { Action, ActionContext } from '../domain/action.js';
 import { DEFAULT_POLICY, type EffectivePolicy } from './effective.js';
 import { parseShell, shellCommand, shellProgram } from './shell-parse.js';
 

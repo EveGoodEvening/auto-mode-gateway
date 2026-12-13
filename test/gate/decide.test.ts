@@ -187,6 +187,13 @@ describe('failure, cancellation and cache boundaries', () => {
       expect(gate.stats().provider_health.future?.failures).toBe(chain[0] === 'future' ? 1 : 0);
     } finally { fetch.mockRestore(); }
   });
+  it('starts with independent health counters for a provider named toString', async () => {
+    const gate = createGate(config(), { providers: [provider(safe, 'toString')], audit });
+    expect(gate.stats().provider_health).toEqual({ toString: { successes: 0, failures: 0 } });
+    expect((await gate.decide(action, ctx)).provider).toBe('toString');
+    expect(gate.stats().provider_health).toEqual({ toString: { successes: 1, failures: 0 } });
+  });
+
   it.each([NaN, Infinity, -0.01, 1.01, undefined])('fails over malformed probability %s and tracks health', async (score) => {
     const invalid = provider({ ...safe, destructive: score } as Answers, 'bad'); const good = provider(safe, 'good');
     const gate = createGate(config(), { providers: [invalid, good], audit });

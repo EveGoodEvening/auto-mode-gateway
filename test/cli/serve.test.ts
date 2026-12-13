@@ -83,6 +83,36 @@ describe('runServer with human approval', () => {
     expect(await approvals.request(subject)).toEqual({ status: 'rejected' });
   });
 
+  it('releases both listeners and abort handlers when shutdown races startup', async () => {
+    const [listenPort, approvalPort] = [await freePort(), await freePort()];
+    const approvals = new ApprovalBroker({ timeout_ms: 60_000, max_pending: 10 });
+    const signal = AbortSignal.abort();
+    const counts = [process.listenerCount('SIGTERM'), process.listenerCount('SIGINT')];
+    const pending = approvals.request(subject);
+    await runServer(await config(listenPort, approvalPort), { signal, approvals });
+    expect(await pending).toEqual({ status: 'aborted' });
+    expect([process.listenerCount('SIGTERM'), process.listenerCount('SIGINT')]).toEqual(counts);
+    await expect(probe(listenPort, '/healthz')).rejects.toThrow();
+    await expect(probe(approvalPort, '/')).rejects.toThrow();
+  });
+
+  it('closes the approval listener if the gateway cannot bind and leaves the existing server alone', async () => {
+    const approvalPort = await freePort();
+    const occupied = createServer();
+    await new Promise<void>((resolve, reject) => {
+      occupied.once('error', reject);
+      occupied.listen(0, '127.0.0.1', resolve);
+    });
+    cleanups.push(() => new Promise<void>(resolve => occupied.close(() => resolve())));
+    const { port } = occupied.address() as { port: number };
+    const approvals = new ApprovalBroker({ timeout_ms: 60_000, max_pending: 10 });
+    cleanups.push(async () => approvals.close());
+    await expect(runServer(await config(port, approvalPort), { approvals })).rejects.toThrow('Unable to serve configured listener');
+    expect(occupied.listening).toBe(true);
+    expect(await approvals.request(subject)).toEqual({ status: 'rejected' });
+    await expect(probe(approvalPort, '/')).rejects.toThrow();
+  });
+
   it('fails startup when the approval port is already in use', async () => {
     const [listenPort, approvalPort] = [await freePort(), await freePort()];
     const occupied: Server = createServer();

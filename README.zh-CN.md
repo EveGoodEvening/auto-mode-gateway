@@ -1,6 +1,6 @@
 # auto-mode-proxy
 
-[English](README.md) · [完整配置](docs/config.md) · [威胁模型](docs/threat-model.md) · [兼容性](docs/compat.md)
+[English](README.md) · [完整配置](docs/config.md) · [威胁模型](docs/threat-model.md) · [兼容性](docs/compat.md) · [维护指南](docs/architecture.zh-CN.md)
 
 部署在编程 agent 与**不可信模型中转站**之间的工具调用安全网关。它扣留 Anthropic Messages、OpenAI Responses、Chat Completions 响应中的可执行工具调用，直到本地规则或独立可信判定提供方允许后才放行。
 

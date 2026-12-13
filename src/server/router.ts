@@ -8,11 +8,20 @@ export interface ResolvedRoute {
   pathname: string;
 }
 
+const generationPaths = {
+  'anthropic-messages': '/v1/messages',
+  'openai-responses': '/v1/responses',
+  'openai-chat': '/v1/chat/completions',
+} satisfies Record<Route['protocol'], string>;
+
+export function isGenerationRoute(method: string, resolved: ResolvedRoute): boolean {
+  return method === 'POST' && resolved.pathname === generationPaths[resolved.route.protocol];
+}
+
 function inferProtocol(pathname: string): Route['protocol'] | undefined {
-  if (pathname === '/v1/messages' || pathname.startsWith('/v1/messages/')) return 'anthropic-messages';
-  if (pathname === '/v1/responses') return 'openai-responses';
-  if (pathname === '/v1/chat/completions') return 'openai-chat';
-  return undefined;
+  // Anthropic subpaths such as count_tokens share routing, but are opaque to the tool gate.
+  if (pathname.startsWith(generationPaths['anthropic-messages'] + '/')) return 'anthropic-messages';
+  return (Object.keys(generationPaths) as Route['protocol'][]).find(protocol => generationPaths[protocol] === pathname);
 }
 
 /** Explicit segment prefixes take precedence over prefix-free protocol inference. */

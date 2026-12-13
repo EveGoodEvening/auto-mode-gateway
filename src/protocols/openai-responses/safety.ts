@@ -1,53 +1,25 @@
+import { record } from '../../domain/record.js';
 import type { ToolCall } from '../types.js';
-export { MAX_TOOL_BYTES, MAX_RESPONSE_BYTES, MAX_REASONING_BYTES, IDLE_TIMEOUT_MS, COMPLETION_TIMEOUT_MS, DECISION_TIMEOUT_MS, decisionTimeout, turnDecisionTimeout, bounded, blockedText, decide, shadowStream, record, unique, encodeEvent } from '../anthropic/safety.js';
-import { record, MAX_TOOL_BYTES } from '../anthropic/safety.js';
+import { jsonBytes, utf8Bytes } from '../json-size.js';
+import { MAX_TOOL_BYTES } from '../limits.js';
+import { ResponsesResponseError } from '../errors.js';
+
+export { record } from '../../domain/record.js';
+export { bounded, decide, unique } from '../decisions.js';
+export { blockedText } from '../denial.js';
+export { shadowStream } from '../shadow.js';
+export { MAX_TOOL_BYTES, MAX_RESPONSE_BYTES, MAX_REASONING_BYTES, IDLE_TIMEOUT_MS, COMPLETION_TIMEOUT_MS } from '../limits.js';
+export { jsonBytes, utf8Bytes } from '../json-size.js';
+export { DECISION_TIMEOUT_MS, decisionTimeout, turnDecisionTimeout } from '../limits.js';
+export { ResponsesResponseError } from '../errors.js';
+export { encodeEvent } from '../sse.js';
+
 const EXECUTION_FIELDS = ['type', 'id', 'call_id', 'name', 'namespace', 'arguments', 'input', 'action', 'encrypted_function_args'] as const;
 
-export class ResponsesResponseError extends Error {
-  readonly blocked = true;
-  constructor(message: string) { super(message); this.name = 'ResponsesResponseError'; }
-}
 export function execution(item: unknown): item is Record<string, unknown> {
   return record(item) && (item.type === 'function_call' || item.type === 'custom_tool_call' || item.type === 'local_shell_call' || (item.type === 'tool_search_call' && item.execution !== 'server'));
 }
-export function utf8Bytes(value: string, start = 0, end = value.length): number {
-  let size = 0;
-  for (let i = start; i < end; i++) {
-    const code = value.charCodeAt(i);
-    if (code < 128) size++;
-    else if (code < 2048) size += 2;
-    else if (code >= 0xd800 && code <= 0xdbff && i + 1 < end && value.charCodeAt(i + 1) >= 0xdc00 && value.charCodeAt(i + 1) <= 0xdfff) { size += 4; i++; }
-    else size += 3;
-  }
-  return size;
-}
-export function jsonBytes(value: unknown): number {
-  if (typeof value === 'string') {
-    let size = 2;
-    for (let i = 0; i < value.length; i++) {
-      const c = value.charCodeAt(i);
-      if (c === 34 || c === 92 || c === 8 || c === 9 || c === 10 || c === 12 || c === 13) size += 2;
-      else if (c < 32 || (c >= 0xd800 && c <= 0xdfff && !(c <= 0xdbff && i + 1 < value.length && value.charCodeAt(i + 1) >= 0xdc00 && value.charCodeAt(i + 1) <= 0xdfff))) size += 6;
-      else if (c < 128) size++;
-      else if (c < 2048) size += 2;
-      else if (c >= 0xd800 && c <= 0xdbff) { size += 4; i++; }
-      else size += 3;
-    }
-    return size;
-  }
-  if (value === null) return 4;
-  if (typeof value === 'number') return Number.isFinite(value) ? String(value).length : 4;
-  if (typeof value === 'boolean') return value ? 4 : 5;
-  if (Array.isArray(value)) {
-    let bytes = 2 + Math.max(0, value.length - 1);
-    for (let index = 0; index < value.length; index++) bytes += jsonBytes(value[index]);
-    return bytes;
-  }
-  let size = 2;
-  let count = 0;
-  if (record(value)) for (const key in value) if (Object.hasOwn(value, key)) size += (count++ ? 1 : 0) + jsonBytes(key) + 1 + jsonBytes(value[key]);
-  return size;
-}
+
 export function callFor(item: Record<string, unknown>): ToolCall {
   if (item.type === 'tool_search_call') throw new ResponsesResponseError('Unsupported client tool-search execution');
   const id = item.type === 'local_shell_call' && item.call_id == null ? item.id : item.call_id;

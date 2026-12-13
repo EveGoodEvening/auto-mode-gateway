@@ -192,6 +192,51 @@ describe('forwardUpstream', () => {
     await closed.promise;
   });
 
+  it.each(['request', 'option'] as const)('unlocks an unread body on %s abort even under backpressure', async origin => {
+    const cancel = vi.fn();
+    const source = new ReadableStream<Uint8Array>({
+      start(controller) { controller.enqueue(new TextEncoder().encode('prefix')); },
+      cancel,
+    }, { highWaterMark: 0 });
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(source));
+    const config = configuration('http://127.0.0.1');
+    const onError = vi.fn();
+    const abort = new AbortController();
+    const request = new Request('http://gateway/stream', origin === 'request' ? { signal: abort.signal } : {});
+    const response = await forwardUpstream(request, config.upstreams.relay!, '/stream', config, {
+      signal: origin === 'option' ? abort.signal : undefined, onError,
+    });
+    try {
+      expect(source.locked).toBe(true);
+      abort.abort(new Error('private cancellation diagnostic'));
+      await vi.waitFor(() => expect(source.locked).toBe(false), { timeout: 500 });
+      expect(cancel).toHaveBeenCalledOnce();
+      await expect(response.text()).rejects.toThrow('Upstream stream closed');
+      expect(onError).not.toHaveBeenCalled();
+    } finally { await response.body?.cancel().catch(() => undefined); }
+  });
+
+  it.each(['cancel', 'first read failure', 'late failure', 'normal EOF'])('unlocks the relay body after %s', async mode => {
+    const prefix = new TextEncoder().encode('prefix');
+    const source = new ReadableStream<Uint8Array>({
+      start(controller) { if (mode !== 'first read failure') controller.enqueue(prefix); },
+      pull(controller) {
+        if (mode === 'normal EOF') controller.close();
+        else controller.error(new Error('private relay diagnostic'));
+      },
+    }, { highWaterMark: 0 });
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(source));
+    const config = configuration('http://127.0.0.1');
+    const onError = vi.fn();
+    const response = await forwardUpstream(new Request('http://gateway/stream'), config.upstreams.relay!, '/stream', config, { onError });
+    if (mode === 'first read failure') expect(response.status).toBe(502);
+    else if (mode === 'cancel') await response.body!.cancel();
+    else if (mode === 'late failure') await expect(response.text()).rejects.toThrow('Upstream stream closed');
+    else expect(await response.text()).toBe('prefix');
+    expect(onError).toHaveBeenCalledTimes(mode.includes('failure') ? 1 : 0);
+    expect(source.locked).toBe(false);
+  });
+
   it('applies downstream backpressure rather than draining an unconsumed response', async () => {
     let completed = false;
     let stopped = false;

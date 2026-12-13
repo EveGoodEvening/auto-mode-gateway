@@ -1,28 +1,21 @@
 import type { Config } from '../config/schema.js';
-import type { Action, Protocol } from '../gate/types.js';
+import type { Action } from '../domain/action.js';
+import type { RequestProtocol } from '../domain/request.js';
+import type { AuditStage, Outcome } from '../domain/verdict.js';
 import { DEFAULT_POLICY, type EffectivePolicy } from '../policy/effective.js';
 import { redact, redactText } from '../policy/redact.js';
 
 export type AuditDelivery = 'safeguard' | 'rewrite' | 'shadow' | 'passthrough';
 export interface AuditContext {
   route?: string;
-  protocol?: Protocol;
+  protocol?: RequestProtocol;
   agent_hint?: string;
   session_id?: string;
   delivery?: AuditDelivery;
 }
-export interface AuditStage {
-  stage: 'decision' | 'review' | 'human';
-  provider: string | null;
-  latency_ms: number | null;
-  input_tokens: number | null;
-  output_tokens: number | null;
-  cost_usd: number | null;
-  /** Reported final response only when complete stage accounting is unavailable. */
-  final_response?: { input_tokens: number | null; output_tokens: number | null; cost_usd: number | null };
-}
+export type { AuditStage } from '../domain/verdict.js';
 export interface AuditVerdict {
-  outcome: 'allow' | 'block' | 'uncertain';
+  outcome: Outcome;
   reasons: readonly string[];
   rule?: string;
   provider?: string;
@@ -32,7 +25,7 @@ export interface AuditVerdict {
   input_tokens?: number;
   output_tokens?: number;
   policy_version?: string;
-  raw_outcome?: 'allow' | 'block' | 'uncertain';
+  raw_outcome?: Outcome;
   cache_hit?: boolean;
   stages?: readonly AuditStage[];
 }

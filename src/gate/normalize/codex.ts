@@ -1,5 +1,5 @@
 import { DEFAULT_POLICY, type EffectivePolicy } from '../../policy/effective.js';
-import type { ToolCall } from '../../protocols/types.js';
+import type { ToolCall } from '../../domain/request.js';
 import type { Action, ActionContext } from '../types.js';
 import { normalizeApplyPatch } from './apply-patch.js';
 import { base, command, inputObject, normalizePath, object, paths, string } from './shared.js';

@@ -1,6 +1,6 @@
 # auto-mode-proxy
 
-[简体中文](README.zh-CN.md) · [Configuration](docs/config.md) · [Threat model](docs/threat-model.md) · [Compatibility](docs/compat.md)
+[简体中文](README.zh-CN.md) · [Configuration](docs/config.md) · [Threat model](docs/threat-model.md) · [Compatibility](docs/compat.md) · [Architecture](docs/architecture.md)
 
 A tool-use safety gateway between coding agents and an **untrusted model relay**. It holds back executable tool calls in Anthropic Messages, OpenAI Responses and Chat Completions responses until local rules or a separately trusted decision provider allow them.
 

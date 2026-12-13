@@ -1,5 +1,5 @@
 import { posix } from 'node:path';
-import type { Action, ActionContext } from '../gate/types.js';
+import type { Action, ActionContext } from '../domain/action.js';
 import { DEFAULT_POLICY, type EffectivePolicy } from './effective.js';
 import { parseShell, shellProgram } from './shell-parse.js';
 

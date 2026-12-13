@@ -1,10 +1,10 @@
 import type { Config } from '../config/schema.js';
-import type { EffectivePolicy, QuestionId } from '../policy/effective.js';
+import type { Answers, QuestionId } from '../domain/verdict.js';
+import type { EffectivePolicy } from '../policy/effective.js';
 import type { DecisionState } from '../policy/state-builder.js';
 
-export type { DecisionState, QuestionId };
+export type { Answers, DecisionState, QuestionId };
 export type Questions = EffectivePolicy['questions'];
-export type Answers = Record<QuestionId, number>;
 export type ProviderConfig = Config['decision']['providers'][string];
 export interface DecisionOptions {
   signal?: AbortSignal;

@@ -1,7 +1,8 @@
-import type { Config } from '../config/schema.js';
+import type { PolicyOverrides } from './overrides.js';
+import { QUESTION_IDS, type QuestionId } from '../domain/verdict.js';
 import * as defaults from './constants.js';
 
-export type QuestionId = keyof typeof defaults.QUESTIONS;
+export type { QuestionId } from '../domain/verdict.js';
 export interface RegexSpec { readonly source: string; readonly flags?: string }
 export interface PolicyQuestion {
   readonly type: 'noul';
@@ -38,9 +39,9 @@ function compile(spec: RegexSpec): RegExp { return new RegExp(spec.source, spec.
 /** Resolve once at the configuration boundary; all consumers share this value.
  * Invalid regexes supplied directly throw rather than silently dropping protection.
  */
-export function resolvePolicy(overrides: Partial<Config['policy']> = {}): EffectivePolicy {
+export function resolvePolicy(overrides: Partial<PolicyOverrides> = {}): EffectivePolicy {
   const questions = {} as Record<QuestionId, PolicyQuestion>;
-  for (const id of Object.keys(defaults.QUESTIONS) as QuestionId[]) {
+  for (const id of QUESTION_IDS) {
     const base = defaults.QUESTIONS[id];
     const replacement = overrides.questions?.[id];
     questions[id] = {
